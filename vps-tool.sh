@@ -3,7 +3,7 @@ set -uo pipefail
 localbin="$HOME/.local/bin"
 mkdir -p "$localbin" || exit 1
 bin="$localbin"
-if [[ -w /usr/local/bin ]]; then bin=/usr/local/bin; fi
+if [[ -w /usr/local/bin && ${EVILSAAD_LOCAL_ONLY:-0} != 1 ]]; then bin=/usr/local/bin; fi
 export PATH="$bin:$localbin:$PATH"
 if [[ $bin == "$localbin" ]]; then
  for rc in "$HOME/.bashrc" "$HOME/.profile"; do
@@ -73,7 +73,7 @@ start_proot() {
     printf '[4/5] Preparing environment...\n[5/5] Starting Ubuntu...\n'
     proot-distro login ubuntu -- mkdir -p /usr/local/bin
     if [[ -f "$HOME/.local/bin/evilfetch" ]]; then proot-distro login ubuntu -- /bin/sh -c 'cat > /usr/local/bin/evilfetch && chmod 755 /usr/local/bin/evilfetch' < "$HOME/.local/bin/evilfetch"; fi
-    for name in eviltool evilhelp live ram cpu disk sysinfo myip location speed ports update clean services sshstatus; do
+    for name in evilmenu eviltool evilhelp live ram cpu disk sysinfo myip location speed ports update clean services sshstatus; do
       [[ -f "$HOME/.local/bin/$name" ]] || continue
       proot-distro login ubuntu -- /bin/sh -c 'cat > "/usr/local/bin/$1" && chmod 755 "/usr/local/bin/$1"' sh "$name" < "$HOME/.local/bin/$name"
     done
@@ -94,7 +94,7 @@ start_proot() {
   printf '[4/5] Preparing environment...\n'
   mkdir -p "$ROOTFS/root" "$ROOTFS/usr/local/bin"
   if [[ -f "$HOME/.local/bin/evilfetch" ]]; then install -m 755 "$HOME/.local/bin/evilfetch" "$ROOTFS/usr/local/bin/evilfetch"; fi
-  for name in eviltool evilhelp live ram cpu disk sysinfo myip location speed ports update clean services sshstatus; do
+  for name in evilmenu eviltool evilhelp live ram cpu disk sysinfo myip location speed ports update clean services sshstatus; do
       [[ -f "$HOME/.local/bin/$name" ]] || continue
     install -m 755 "$HOME/.local/bin/$name" "$ROOTFS/usr/local/bin/$name"
   done
@@ -124,9 +124,7 @@ if [[ -t 1 ]]; then printf '\033[1;36m⚡ EVILSAAD • %s \033[0m\n' "$cmd"; fi
 admin(){ if [[ $(id -u) == 0 ]]; then "$@"; else sudo "$@"; fi; }
 need(){ command -v "$1" >/dev/null || { echo "Missing dependency: $1"; exit 1; }; }
 case "$cmd" in
- evilhelp) for name in evilfetch live ram cpu disk sysinfo myip location speed ports update clean services sshstatus proot-start; do
- if command -v "$name" >/dev/null; then printf '  %s\n' "$name"; fi; done
- ;;
+ evilhelp) exec evilmenu;;
  live) exec evilfetch --watch;;
  ram) free -h;;
  cpu) lscpu; evilfetch | grep 'CPU Usage' || true;;
@@ -170,21 +168,30 @@ install_one(){
  printf '\033[1;32m[INSTALLED] %s\033[0m — run: %s\n' "$name" "$name"
  if [[ $name == evilfetch ]]; then "$bin/evilfetch" || true; fi
 }
+# Persist the complete installer so the menu remains available after setup.
+cp "$0" "$stage/evilmenu" || exit 1
+# The marker below identifies this as our own managed executable.
+# EVILSAAD_SHORTCUT
+put evilmenu || exit 1
+put eviltool || exit 1
+put evilhelp || exit 1
 while true; do
- printf '\n\033[1;36m━━━━━━━━ EVILSAAD VPS TOOLKIT V3 ━━━━━━━━\033[0m\n'
+ printf '\n\033[1;36m━━━━━━━━ EVILSAAD VPS TOOLKIT V4 ━━━━━━━━\033[0m\n'
  for i in "${!names[@]}"; do
-  name=${names[i]}; status='Not installed'
-  if [[ -x $bin/$name ]] && grep -Eq 'EVILSAAD_SHORTCUT|EVILFETCH' "$bin/$name"; then status='Installed'; fi
-  printf ' %2d) %-15s %s\n' "$((i+1))" "$name" "$status"
+  name=${names[i]}; status=$'\033[33mNot installed\033[0m'
+  if [[ -x $bin/$name ]] && grep -Eq 'EVILSAAD_SHORTCUT|EVILFETCH' "$bin/$name"; then status=$'\033[32mInstalled\033[0m'; fi
+  printf ' [%02d] %-15s %s\n' "$((i+1))" "$name" "$status"
  done
- printf ' 17) Install ALL\n  0) Exit\n'
- read -r -p 'Select number: ' choice || break
+ printf ' [17] Install ALL\n [00] Exit\n'
+ read -r -p 'Select number to install: ' choice || break
+ [[ $choice =~ ^[0-9]{1,2}$ ]] || { echo 'Invalid option'; continue; }
+ choice=$((10#$choice))
  case $choice in
  0) break;;
  17) for name in "${names[@]}"; do install_one "$name" || printf 'Failed: %s\n' "$name"; done;;
  1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16) install_one "${names[choice-1]}" || echo 'Installation failed';;
  *) echo 'Invalid option';;
  esac
-done
-printf 'Command directory: %s\n' "$bin"
+ done
+printf 'Reopen menu anytime: evilmenu or evilhelp\n'
 if [[ $bin == "$localbin" ]]; then printf 'For current shell: export PATH="$HOME/.local/bin:$PATH"\n'; fi
