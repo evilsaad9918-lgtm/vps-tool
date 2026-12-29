@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
-set -euo pipefail
-mkdir -p "$HOME/.local/bin"
-cat > "$HOME/.local/bin/evilfetch" <<'EVILFETCH_SCRIPT'
+set -uo pipefail
+localbin="$HOME/.local/bin"
+mkdir -p "$localbin" || exit 1
+bin="$localbin"
+if [[ -w /usr/local/bin ]]; then bin=/usr/local/bin; fi
+export PATH="$bin:$localbin:$PATH"
+if [[ $bin == "$localbin" ]]; then
+ for rc in "$HOME/.bashrc" "$HOME/.profile"; do
+  touch "$rc"; grep -Fxq 'export PATH="$HOME/.local/bin:$PATH"' "$rc" || printf '\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
+ done
+fi
+stage=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$stage"' EXIT
+cat > "$stage/evilfetch" <<'PAYLOAD_evilfetch'
 #!/usr/bin/env bash
 # EVILFETCH — Linux system information
 export LC_ALL=C
@@ -46,17 +57,8 @@ case ${1:-} in
  --install) mkdir -p "$HOME/.local/bin"; install -m 755 "$0" "$HOME/.local/bin/evilfetch"; echo 'Installed. Run ~/.local/bin/evilfetch';;
  *) show;;
 esac
-EVILFETCH_SCRIPT
-chmod +x "$HOME/.local/bin/evilfetch"
-if [[ -w /usr/local/bin ]]; then
-  install -m 755 "$HOME/.local/bin/evilfetch" /usr/local/bin/evilfetch
-else
-  path_line='export PATH="$HOME/.local/bin:$PATH"'
-  touch "$HOME/.bashrc"
-  grep -Fxq "$path_line" "$HOME/.bashrc" || printf '\n%s\n' "$path_line" >> "$HOME/.bashrc"
-fi
-export PATH="$HOME/.local/bin:$PATH"
-cat > "$HOME/.local/bin/evilsaad-proot" <<'EVILSAAD_SCRIPT'
+PAYLOAD_evilfetch
+cat > "$stage/evilsaad-proot" <<'PAYLOAD_evilsaad_proot'
 #!/usr/bin/env bash
 set -euo pipefail
 ROOTFS="$HOME/.evilsaad-ubuntu"
@@ -70,8 +72,9 @@ start_proot() {
     command -v proot
     printf '[4/5] Preparing environment...\n[5/5] Starting Ubuntu...\n'
     proot-distro login ubuntu -- mkdir -p /usr/local/bin
-    proot-distro login ubuntu -- /bin/sh -c 'cat > /usr/local/bin/evilfetch && chmod 755 /usr/local/bin/evilfetch' < "$HOME/.local/bin/evilfetch"
+    if [[ -f "$HOME/.local/bin/evilfetch" ]]; then proot-distro login ubuntu -- /bin/sh -c 'cat > /usr/local/bin/evilfetch && chmod 755 /usr/local/bin/evilfetch' < "$HOME/.local/bin/evilfetch"; fi
     for name in eviltool evilhelp live ram cpu disk sysinfo myip location speed ports update clean services sshstatus; do
+      [[ -f "$HOME/.local/bin/$name" ]] || continue
       proot-distro login ubuntu -- /bin/sh -c 'cat > "/usr/local/bin/$1" && chmod 755 "/usr/local/bin/$1"' sh "$name" < "$HOME/.local/bin/$name"
     done
     proot-distro login ubuntu -- /bin/bash -l
@@ -90,8 +93,9 @@ start_proot() {
   command -v proot
   printf '[4/5] Preparing environment...\n'
   mkdir -p "$ROOTFS/root" "$ROOTFS/usr/local/bin"
-  install -m 755 "$HOME/.local/bin/evilfetch" "$ROOTFS/usr/local/bin/evilfetch"
+  if [[ -f "$HOME/.local/bin/evilfetch" ]]; then install -m 755 "$HOME/.local/bin/evilfetch" "$ROOTFS/usr/local/bin/evilfetch"; fi
   for name in eviltool evilhelp live ram cpu disk sysinfo myip location speed ports update clean services sshstatus; do
+      [[ -f "$HOME/.local/bin/$name" ]] || continue
     install -m 755 "$HOME/.local/bin/$name" "$ROOTFS/usr/local/bin/$name"
   done
   cp -L /etc/resolv.conf "$ROOTFS/etc/resolv.conf"
@@ -111,9 +115,8 @@ printf '\033[1;92m  [ 1 ]  PROOT START\033[0m\n\033[1;91m  [ 2 ]  EXIT\033[0m\n\
 read -r -p 'Select option: ' choice
 case "$choice" in 1) start_proot;; 2) exit 0;; *) echo 'Invalid option'; exit 1;; esac
 
-EVILSAAD_SCRIPT
-chmod +x "$HOME/.local/bin/evilsaad-proot"
-cat > "$HOME/.local/bin/eviltool" <<'TOOLKIT'
+PAYLOAD_evilsaad_proot
+cat > "$stage/eviltool" <<'PAYLOAD_eviltool'
 #!/usr/bin/env bash
 set -e
 cmd=${1:-evilhelp}; shift || true
@@ -121,11 +124,8 @@ if [[ -t 1 ]]; then printf '\033[1;36m⚡ EVILSAAD • %s \033[0m\n' "$cmd"; fi
 admin(){ if [[ $(id -u) == 0 ]]; then "$@"; else sudo "$@"; fi; }
 need(){ command -v "$1" >/dev/null || { echo "Missing dependency: $1"; exit 1; }; }
 case "$cmd" in
- evilhelp) cat <<'HELP'
-SYSTEM: evilfetch | live | ram | cpu | disk | sysinfo
-NETWORK: myip | location | speed | ports
-MANAGEMENT: update | clean | services | sshstatus | proot-start
-HELP
+ evilhelp) for name in evilfetch live ram cpu disk sysinfo myip location speed ports update clean services sshstatus proot-start; do
+ if command -v "$name" >/dev/null; then printf '  %s\n' "$name"; fi; done
  ;;
  live) exec evilfetch --watch;;
  ram) free -h;;
@@ -143,21 +143,48 @@ HELP
  proot-start) exec evilsaad-proot;;
  *) echo 'Unknown shortcut'; exit 1;;
 esac
-TOOLKIT
-chmod 755 "$HOME/.local/bin/eviltool"
-for name in evilhelp live ram cpu disk sysinfo myip location speed ports update clean services sshstatus proot-start; do
-  target="$HOME/.local/bin/$name"
-  if [[ -e "$target" ]] && ! grep -q 'EVILSAAD_SHORTCUT' "$target"; then echo "Skipping existing $target"; continue; fi
-  printf '#!/usr/bin/env bash\n# EVILSAAD_SHORTCUT\nexec eviltool %s "$@"\n' "$name" > "$target"
-  chmod 755 "$target"
+PAYLOAD_eviltool
+names=(evilfetch live cpu ram disk myip location speed ports sysinfo update clean services sshstatus proot-start evilhelp)
+for name in "${names[@]}"; do
+ [[ $name == evilfetch ]] && continue
+ printf '#!/usr/bin/env bash\n# EVILSAAD_SHORTCUT\nexec eviltool %s "$@"\n' "$name" > "$stage/$name"
 done
-for name in evilfetch evilsaad-proot eviltool evilhelp live ram cpu disk sysinfo myip location speed ports update clean services sshstatus proot-start; do
-  if [[ -w /usr/local/bin && -f "$HOME/.local/bin/$name" ]]; then
-    if [[ ! -e /usr/local/bin/$name ]] || cmp -s "$HOME/.local/bin/$name" /usr/local/bin/$name || grep -q 'EVILSAAD_SHORTCUT' /usr/local/bin/$name; then
-      install -m 755 "$HOME/.local/bin/$name" "/usr/local/bin/$name"
-    else echo "Preserving existing /usr/local/bin/$name"; fi
+put(){
+ local name=$1 target
+ for target in "$localbin/$name" "$bin/$name"; do
+  if [[ -e $target ]] && ! cmp -s "$stage/$name" "$target" && ! grep -Eq 'EVILSAAD_SHORTCUT|EVILFETCH|EVILSAAD|ROOTFS="\$HOME/.evilsaad-ubuntu"' "$target"; then
+   printf 'Conflict: preserving %s\n' "$target"; return 1
   fi
+  install -m 755 "$stage/$name" "$target" || return 1
+ done
+}
+install_one(){
+ local name=$1
+ case $name in
+ evilfetch) ;;
+ live|cpu|sysinfo) put evilfetch || return 1;;
+ proot-start) put evilsaad-proot || return 1;;
+ esac
+ [[ $name == evilfetch ]] || put eviltool || return 1
+ put "$name" || return 1
+ printf '\033[1;32m[INSTALLED] %s\033[0m — run: %s\n' "$name" "$name"
+ if [[ $name == evilfetch ]]; then "$bin/evilfetch" || true; fi
+}
+while true; do
+ printf '\n\033[1;36m━━━━━━━━ EVILSAAD VPS TOOLKIT V3 ━━━━━━━━\033[0m\n'
+ for i in "${!names[@]}"; do
+  name=${names[i]}; status='Not installed'
+  if [[ -x $bin/$name ]] && grep -Eq 'EVILSAAD_SHORTCUT|EVILFETCH' "$bin/$name"; then status='Installed'; fi
+  printf ' %2d) %-15s %s\n' "$((i+1))" "$name" "$status"
+ done
+ printf ' 17) Install ALL\n  0) Exit\n'
+ read -r -p 'Select number: ' choice || break
+ case $choice in
+ 0) break;;
+ 17) for name in "${names[@]}"; do install_one "$name" || printf 'Failed: %s\n' "$name"; done;;
+ 1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16) install_one "${names[choice-1]}" || echo 'Installation failed';;
+ *) echo 'Invalid option';;
+ esac
 done
-printf 'Installed EVILSAAD VPS Toolkit. Run evilhelp for commands.\n'
-"$HOME/.local/bin/evilfetch" || true
-"$HOME/.local/bin/evilhelp"
+printf 'Command directory: %s\n' "$bin"
+if [[ $bin == "$localbin" ]]; then printf 'For current shell: export PATH="$HOME/.local/bin:$PATH"\n'; fi
